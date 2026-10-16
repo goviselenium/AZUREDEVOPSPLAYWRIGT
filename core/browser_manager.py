@@ -88,7 +88,8 @@ class BrowserManager:
             video = self.page.video
             if video:
                 try:
-                    artifacts["video_path"] = await video.path()
+                    vid_path = await video.path()
+                    artifacts["video_path"] = str(vid_path) if vid_path else None
                 except Exception:
                     pass
 

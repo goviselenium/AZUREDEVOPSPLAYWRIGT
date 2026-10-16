@@ -1,0 +1,304 @@
+# =============================================================================
+# Azure DevOps CI/CD Pipeline: Autonomous Agentic Playwright Test Framework
+# =============================================================================
+name: $(Date:yyyyMMdd)$(Rev:.r)-Playwright-Agentic-CI
+
+trigger:
+  batch: true
+  branches:
+    include:
+      - main
+      - master
+  paths:
+    exclude:
+      - README.md
+      - userguide.md
+      - "*.md"
+
+pr:
+  branches:
+    include:
+      - main
+      - master
+
+parameters:
+  - name: browser
+    displayName: "Playwright Browser Engine"
+    type: string
+    default: "chromium"
+    values:
+      - chromium
+      - firefox
+      - webkit
+
+  - name: requirementFile
+    displayName: "Requirement Scenario File"
+    type: string
+    default: "tests/sample_requirements/saucedemo_checkout.md"
+    values:
+      - tests/sample_requirements/saucedemo_checkout.md
+      - tests/sample_requirements/saucedemo_login.feature
+      - tests/sample_requirements/amazon_shopping.md
+      - tests/sample_requirements/amazon_20_requirements.md
+
+  - name: targetUrl
+    displayName: "Target Base URL Override (Leave blank to infer from requirement)"
+    type: string
+    default: " "
+
+  - name: llmProvider
+    displayName: "LLM Agent Provider"
+    type: string
+    default: "mock"
+    values:
+      - mock
+      - auto
+      - openai
+      - gemini
+      - anthropic
+      - ollama
+
+  - name: enableSelfHeal
+    displayName: "Enable Autonomous Self-Healing"
+    type: boolean
+    default: true
+
+  - name: syncAzureBoards
+    displayName: "Sync Use Cases & Test Cases to Azure Boards"
+    type: boolean
+    default: false
+
+variables:
+  PYTHON_VERSION: "3.11"
+  PIP_CACHE_DIR: $(Pipeline.Workspace)/.pip
+  PLAYWRIGHT_BROWSERS_PATH: $(Pipeline.Workspace)/ms-playwright
+  ARTIFACTS_DIR: "output/artifacts"
+  HEADLESS: "true"
+  BROWSER_TYPE: ${{ parameters.browser }}
+  LLM_PROVIDER: ${{ parameters.llmProvider }}
+  ENABLE_SELF_HEAL: ${{ parameters.enableSelfHeal }}
+
+stages:
+  # ===========================================================================
+  # STAGE 1: Unit Tests & LLM / RAG Quality Gate
+  # ===========================================================================
+  - stage: QualityGate_Unit_and_RAG
+    displayName: "Stage 1: Unit & RAG Quality Gate"
+    jobs:
+      - job: UnitAndRAGTests
+        displayName: "Run Agent Unit Tests & RAG Evaluation Gate"
+        pool:
+          vmImage: "ubuntu-latest"
+        steps:
+          - checkout: self
+            fetchDepth: 1
+
+          - task: UsePythonVersion@0
+            displayName: "Set up Python $(PYTHON_VERSION)"
+            inputs:
+              versionSpec: "$(PYTHON_VERSION)"
+              addToPath: true
+
+          - task: Cache@2
+            displayName: "Cache Pip Dependencies"
+            inputs:
+              key: 'pip | "$(Agent.OS)" | requirements.txt'
+              restoreKeys: |
+                pip | "$(Agent.OS)"
+              path: $(PIP_CACHE_DIR)
+
+          - script: |
+              python -m pip install --upgrade pip
+              pip install -r requirements.txt pytest-xdist
+            displayName: "Install Python Dependencies"
+
+          - script: |
+              mkdir -p $(ARTIFACTS_DIR)/reports $(ARTIFACTS_DIR)/junit
+              python synthesizer_local.py \
+                --doc tests/sample_requirements/amazon_20_requirements.md \
+                --output $(ARTIFACTS_DIR)/synthetic_data.json \
+                --max-items 5
+            displayName: "Validate Synthetic Golden Dataset Generator"
+
+          - script: |
+              pytest -v -n auto \
+                tests/test_planner.py \
+                tests/test_healer.py \
+                tests/test_rag_pipeline.py \
+                --junitxml=$(ARTIFACTS_DIR)/junit/unit-rag-results.xml
+            displayName: "Execute Unit & RAG Quality Gate Suites"
+            env:
+              LLM_PROVIDER: ${{ parameters.llmProvider }}
+              OPENAI_API_KEY: $(OPENAI_API_KEY)
+              GEMINI_API_KEY: $(GEMINI_API_KEY)
+              ANTHROPIC_API_KEY: $(ANTHROPIC_API_KEY)
+
+          - task: PublishTestResults@2
+            displayName: "Publish Unit & RAG JUnit Test Results"
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: "JUnit"
+              testResultsFiles: "$(ARTIFACTS_DIR)/junit/unit-rag-results.xml"
+              testRunTitle: "Unit & RAG Quality Gate ($(Agent.OS))"
+              failTaskOnFailedTests: true
+
+          - task: PublishPipelineArtifact@1
+            displayName: "Publish RAG Evaluation Report Artifacts"
+            condition: succeededOrFailed()
+            inputs:
+              targetPath: "$(ARTIFACTS_DIR)/reports"
+              artifact: "rag-evaluation-reports"
+              publishLocation: "pipeline"
+
+  # ===========================================================================
+  # STAGE 2: Autonomous Playwright E2E Browser Execution
+  # ===========================================================================
+  - stage: Playwright_E2E_Automation
+    displayName: "Stage 2: Autonomous Playwright E2E Execution"
+    dependsOn: QualityGate_Unit_and_RAG
+    condition: succeeded()
+    jobs:
+      - job: AutonomousE2E
+        displayName: "Playwright E2E (${{ parameters.browser }})"
+        timeoutInMinutes: 30
+        pool:
+          vmImage: "ubuntu-latest"
+        steps:
+          - checkout: self
+            fetchDepth: 1
+
+          - task: UsePythonVersion@0
+            displayName: "Set up Python $(PYTHON_VERSION)"
+            inputs:
+              versionSpec: "$(PYTHON_VERSION)"
+              addToPath: true
+
+          - task: Cache@2
+            displayName: "Cache Pip Dependencies"
+            inputs:
+              key: 'pip | "$(Agent.OS)" | requirements.txt'
+              restoreKeys: |
+                pip | "$(Agent.OS)"
+              path: $(PIP_CACHE_DIR)
+
+          - script: |
+              python -m pip install --upgrade pip
+              pip install -r requirements.txt pytest-xdist
+            displayName: "Install Python Dependencies"
+
+          - script: |
+              python -m playwright install --with-deps ${{ parameters.browser }}
+            displayName: "Install Playwright Browser (${{ parameters.browser }}) & System Dependencies"
+
+          - script: |
+              mkdir -p $(ARTIFACTS_DIR)/reports $(ARTIFACTS_DIR)/traces $(ARTIFACTS_DIR)/videos $(ARTIFACTS_DIR)/screenshots $(ARTIFACTS_DIR)/junit
+              pytest -v tests/test_end_to_end.py \
+                --junitxml=$(ARTIFACTS_DIR)/junit/e2e-${{ parameters.browser }}-results.xml
+            displayName: "Execute E2E Pytest Suite (test_end_to_end.py)"
+            env:
+              BROWSER_TYPE: ${{ parameters.browser }}
+              HEADLESS: "true"
+              LLM_PROVIDER: ${{ parameters.llmProvider }}
+              ENABLE_SELF_HEAL: ${{ parameters.enableSelfHeal }}
+              TEST_REQUIREMENT_FILE: ${{ parameters.requirementFile }}
+              TEST_TARGET_URL: ${{ parameters.targetUrl }}
+              OPENAI_API_KEY: $(OPENAI_API_KEY)
+              GEMINI_API_KEY: $(GEMINI_API_KEY)
+              ANTHROPIC_API_KEY: $(ANTHROPIC_API_KEY)
+
+          - script: |
+              TARGET_URL_ARG=""
+              CLEAN_URL=$(echo "${{ parameters.targetUrl }}" | xargs)
+              if [ -n "$CLEAN_URL" ]; then
+                TARGET_URL_ARG="--url $CLEAN_URL"
+              fi
+              python main.py \
+                --requirement "${{ parameters.requirementFile }}" \
+                --browser "${{ parameters.browser }}" \
+                --provider "${{ parameters.llmProvider }}" \
+                $TARGET_URL_ARG
+            displayName: "Execute Autonomous CLI Scenario (${{ parameters.requirementFile }})"
+            condition: and(succeeded(), ne('${{ parameters.requirementFile }}', 'tests/sample_requirements/saucedemo_checkout.md'))
+            env:
+              HEADLESS: "true"
+              ENABLE_SELF_HEAL: ${{ parameters.enableSelfHeal }}
+              OPENAI_API_KEY: $(OPENAI_API_KEY)
+              GEMINI_API_KEY: $(GEMINI_API_KEY)
+              ANTHROPIC_API_KEY: $(ANTHROPIC_API_KEY)
+
+          - task: PublishTestResults@2
+            displayName: "Publish Playwright E2E JUnit Results"
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: "JUnit"
+              testResultsFiles: "$(ARTIFACTS_DIR)/junit/e2e-${{ parameters.browser }}-results.xml"
+              testRunTitle: "Playwright E2E - ${{ parameters.browser }}"
+              failTaskOnFailedTests: true
+
+          - task: PublishPipelineArtifact@1
+            displayName: "Publish Playwright HTML Reports, Traces, Videos & Screenshots"
+            condition: succeededOrFailed()
+            inputs:
+              targetPath: "$(ARTIFACTS_DIR)"
+              artifact: "playwright-e2e-artifacts-${{ parameters.browser }}"
+              publishLocation: "pipeline"
+
+          - task: PublishPipelineArtifact@1
+            displayName: "Publish Self-Healed Locator Registry"
+            condition: succeededOrFailed()
+            inputs:
+              targetPath: "locator.registry.json"
+              artifact: "healed-locator-registry-${{ parameters.browser }}"
+              publishLocation: "pipeline"
+
+  # ===========================================================================
+  # STAGE 3: Optional Azure Boards User Story & Test Case Sync
+  # ===========================================================================
+  - stage: AzureBoards_Sync
+    displayName: "Stage 3: Sync User Stories & Test Cases to Azure Boards"
+    dependsOn: Playwright_E2E_Automation
+    condition: and(succeeded(), eq('${{ parameters.syncAzureBoards }}', 'true'))
+    jobs:
+      - job: SyncWorkItems
+        displayName: "Publish User Stories & Test Cases via Azure DevOps REST API"
+        pool:
+          vmImage: "ubuntu-latest"
+        steps:
+          - checkout: self
+            fetchDepth: 1
+
+          - task: UsePythonVersion@0
+            displayName: "Set up Python $(PYTHON_VERSION)"
+            inputs:
+              versionSpec: "$(PYTHON_VERSION)"
+
+          - script: |
+              python -m pip install --upgrade pip
+              pip install -r requirements.txt
+            displayName: "Install Python Dependencies"
+
+          - script: |
+              python -m agents.azure_user_story_agent \
+                --plan "${{ parameters.requirementFile }}" \
+                --org "$(AZURE_DEVOPS_ORG)" \
+                --project "$(AZURE_DEVOPS_PROJECT)" \
+                --output "$(ARTIFACTS_DIR)/reports/azure-user-stories.md"
+              python -m agents.test_case_agent \
+                --plan "${{ parameters.requirementFile }}" \
+                --stories "$(ARTIFACTS_DIR)/reports/azure-user-stories.md" \
+                --org "$(AZURE_DEVOPS_ORG)" \
+                --project "$(AZURE_DEVOPS_PROJECT)" \
+                --output "$(ARTIFACTS_DIR)/reports/azure-test-cases.md"
+            displayName: "Sync User Stories & Test Cases to Azure DevOps Boards"
+            env:
+              AZURE_DEVOPS_PAT: $(AZURE_DEVOPS_PAT)
+              AZURE_DEVOPS_ORG: $(AZURE_DEVOPS_ORG)
+              AZURE_DEVOPS_PROJECT: $(AZURE_DEVOPS_PROJECT)
+
+          - task: PublishPipelineArtifact@1
+            displayName: "Publish Azure Boards Traceability Summary"
+            condition: succeededOrFailed()
+            inputs:
+              targetPath: "$(ARTIFACTS_DIR)/reports"
+              artifact: "azure-boards-traceability-reports"
+              publishLocation: "pipeline"
