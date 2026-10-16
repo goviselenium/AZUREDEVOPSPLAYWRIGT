@@ -6,9 +6,11 @@ import os
 import re
 import subprocess
 import uuid
+import glob
 from typing import Dict, List, Optional, Tuple
 import httpx
 from config.settings import settings
+from core.azure_test_sync import AzureDevOpsTestSync, run_and_sync_tests
 
 
 class AzureResultSyncAgent:
@@ -410,6 +412,25 @@ class AzureResultSyncAgent:
         print(f"\n[SYNC AGENT] Connected to Azure DevOps ({self.organization}/{self.project})")
         if build_info:
             print(f"[SYNC AGENT] Latest Pipeline Build: #{build_info.get('id')} ({build_info.get('buildNumber')}) -> Result: {build_info.get('result')}")
+
+        # Upload any local JUnit XML reports via reusable AzureDevOpsTestSync client
+        junit_sync_client = AzureDevOpsTestSync(
+            organization=self.organization,
+            project=self.project,
+            personal_access_token=self.pat,
+        )
+        plan_id = int(os.getenv("ADO_TEST_PLAN_ID", str(settings.ADO_TEST_PLAN_ID)))
+        for xml_file in sorted(glob.glob(os.path.join(settings.ARTIFACTS_DIR, "junit", "*.xml"))):
+            try:
+                run_title = f"JUnit Sync - {os.path.basename(xml_file)}"
+                junit_res = junit_sync_client.parse_and_upload_junit_xml(
+                    xml_file_path=xml_file,
+                    run_name=run_title,
+                    plan_id=plan_id,
+                )
+                print(f"[SYNC AGENT] Uploaded JUnit XML '{xml_file}' -> Azure Test Run #{junit_res.get('id')}")
+            except Exception as exc:
+                print(f"[WARN] JUnit XML upload skipped for '{xml_file}': {exc}")
 
         test_run_id = self.create_linked_test_run(mappings, build_info, overall_passed=overall_passed)
         print(f"[SYNC AGENT] Published Linked Azure Test Run: #{test_run_id}")
