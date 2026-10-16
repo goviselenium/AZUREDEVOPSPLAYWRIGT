@@ -278,18 +278,8 @@ stages:
             displayName: "Install Python Dependencies"
 
           - script: |
-              python -m agents.azure_user_story_agent \
-                --plan "${{ parameters.requirementFile }}" \
-                --org "$(AZURE_DEVOPS_ORG)" \
-                --project "$(AZURE_DEVOPS_PROJECT)" \
-                --output "$(ARTIFACTS_DIR)/reports/azure-user-stories.md"
-              python -m agents.test_case_agent \
-                --plan "${{ parameters.requirementFile }}" \
-                --stories "$(ARTIFACTS_DIR)/reports/azure-user-stories.md" \
-                --org "$(AZURE_DEVOPS_ORG)" \
-                --project "$(AZURE_DEVOPS_PROJECT)" \
-                --output "$(ARTIFACTS_DIR)/reports/azure-test-cases.md"
-            displayName: "Sync User Stories & Test Cases to Azure DevOps Boards"
+              python -m agents.azure_result_sync_agent
+            displayName: "Sync Execution Results & Update Azure Boards Work Items (#7-#15, #17-#25)"
             env:
               AZURE_DEVOPS_PAT: $(AZURE_DEVOPS_PAT)
               AZURE_DEVOPS_ORG: $(AZURE_DEVOPS_ORG)
