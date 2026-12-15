@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.1] - 2026-12-15
+
+### Fixed
+- **`main.py` crashed on startup (`AttributeError`/`ValueError`)**: [`config/settings.py`](config/settings.py) did not define the `REQUIREMENT_FILE` / `TARGET_URL` fields that [`main.py`](main.py) reads and writes (lines 217-294), so every invocation failed in pydantic v2 before launching a browser. Added both as optional `FrameworkSettings` fields; `python main.py --requirement <file> --headed` now runs end-to-end.
+
+### Verified
+- `python main.py --requirement tests/sample_requirements/saucedemo_checkout.md --headed` against `https://www.saucedemo.com`: **PASSED** — 6 steps, 5 passed, 1 self-healed (`button:has-text('Add to Cart')`), 0 failed, 53.93s; HTML report and locator registry updated.
+
 ## [2.1.0] - 2026-12-15
 
 ### Added (ATLC — Automation Testing Life Cycle unification)

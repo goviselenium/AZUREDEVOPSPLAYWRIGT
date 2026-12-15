@@ -40,6 +40,10 @@ class FrameworkSettings(BaseSettings):
     ENABLE_TRACING: bool = Field(default=True, description="Record Playwright trace.zip")
     ENABLE_VIDEO: bool = Field(default=True, description="Record video for test execution")
 
+    # Run Inputs (consumed by main.py)
+    REQUIREMENT_FILE: Optional[str] = Field(default=None, description="Requirement file path or text")
+    TARGET_URL: Optional[str] = Field(default=None, description="Target application base URL")
+
     # Security & Masking
     MASK_SENSITIVE_DATA: bool = Field(default=True, description="Mask passwords/tokens in logs and reports")
     SENSITIVE_KEYS: List[str] = Field(

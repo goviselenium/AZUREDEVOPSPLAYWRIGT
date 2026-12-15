@@ -21,6 +21,17 @@ Every development activity or task must be logged here using the following struc
 
 ## Activity Log Entries
 
+### [2026-12-15 13:05] [FIX] main.py startup crash — missing settings fields
+- **Objective**:
+  - Run `python main.py --requirement tests/sample_requirements/saucedemo_checkout.md --headed`.
+- **Challenges & Resolutions**:
+  - Bare `python main.py` raised `AttributeError: 'FrameworkSettings' object has no attribute 'REQUIREMENT_FILE'` (pydantic v2 `__getattr__`), and after supplying env vars, `main.py:278` assignment raised `ValueError: "FrameworkSettings" object has no field "REQUIREMENT_FILE"`. Root cause: `main.py` reads and writes `settings.REQUIREMENT_FILE` / `settings.TARGET_URL` but neither field existed in `config/settings.py` (verified absent in both HEAD and working tree — long-standing incompatibility, not a regression). Resolution: declared both as optional `FrameworkSettings` fields (env-overridable, matching the existing settings pattern).
+  - The project `.venv` is broken (base Python moved to a nonexistent `E:\` path); runs use the system Python 3.15.
+- **Verification**:
+  - `python main.py --requirement tests/sample_requirements/saucedemo_checkout.md --headed` → PASSED: 6 steps, 5 passed, 1 self-healed (healer replaced a drifted add-to-cart locator with `button:has-text('Add to Cart')`), 0 failed, 53.93s. Artifacts: `output/artifacts/reports/execution_report.html`, `locator.registry.json` updated.
+- **Next Steps**:
+  - Commit the `config/settings.py` fix; consider making `main.py` fail fast with a clear message when optional settings fields are referenced but undefined.
+
 ### [2026-12-15 12:16] [ATLC] Unified Automation Testing Life Cycle Scaffold (`atlc/` package)
 - **Objective**:
   - Design, architect, and scaffold a production-ready ATLC framework unifying deterministic Playwright E2E, the autonomous Planner/Generator/Healer agents, DeepEval evaluations, and Promptfoo red teaming, with pluggable LLM backends (Claude/Gemini/Ollama) driven entirely by environment variables.
