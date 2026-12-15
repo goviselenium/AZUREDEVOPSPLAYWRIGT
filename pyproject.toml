@@ -13,8 +13,18 @@ dependencies = [
     "pydantic>=2.9.0",
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
-    "rich>=13.9.0"
+    "rich>=13.9.0",
+    "pyyaml>=6.0.0"
 ]
+
+[project.optional-dependencies]
+atlc = [
+    "anthropic>=0.40.0",
+    "deepeval>=2.0.0"
+]
+
+[project.scripts]
+atlc = "atlc.cli:main"
 
 # Section 4: Essential Tooling Configuration (Coding_Standards_python.md)
 
@@ -66,7 +76,7 @@ ignore = [
 [tool.ruff.lint.isort]
 combine-as-imports = true
 lines-after-imports = 2
-known-first-party = ["agents", "config", "core", "engine", "schema"]
+known-first-party = ["agents", "atlc", "config", "core", "engine", "schema"]
 
 [tool.mypy]
 python_version = "3.11"
@@ -82,7 +92,7 @@ warn_unused_ignores = true
 show_error_codes = true
 
 [[tool.mypy.overrides]]
-module = ["playwright.*", "deepeval.*", "allure.*", "langsmith.*"]
+module = ["playwright.*", "deepeval.*", "allure.*", "langsmith.*", "yaml"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

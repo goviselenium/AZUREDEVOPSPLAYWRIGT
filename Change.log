@@ -1,0 +1,628 @@
+# Changelog
+
+All notable changes to the Autonomous Agentic Playwright Framework with Azure DevOps project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+---
+
+## [2.1.0] - 2026-12-15
+
+### Added (ATLC — Automation Testing Life Cycle unification)
+- **New `atlc/` package — unified lifecycle orchestration** (see [ATLC_ARCHITECTURE.md](ATLC_ARCHITECTURE.md)):
+  - [`atlc/lifecycle.py`](atlc/lifecycle.py): canonical 8-stage lifecycle (`plan → generate → execute → heal → evaluate → redteam → report → gate`), `StageRunner` protocol, `RunContext`, `StageResult`, short-circuit policy that still runs `report`/`gate` to witness failures, and defensive verdict logic (any blocking failure forces `fail`).
+  - [`atlc/settings.py`](atlc/settings.py): env-only `ATLCSettings` (pydantic-settings) covering backend selection, per-backend models/endpoints, stage list, harness paths, thresholds, and gate toggles.
+  - [`atlc/llm/`](atlc/llm/): pluggable LLM backend layer — `LLMBackend` ABC, registry with `@register_backend` plugin decorator, and backends for **Claude** (`anthropic.AsyncAnthropic`), **Gemini** (`google-genai`), **Ollama** (`ollama.AsyncClient`), and a deterministic **echo** backend for offline CI. `ATLC_LLM_BACKEND=auto` resolves by credential availability.
+  - [`atlc/harnesses/`](atlc/harnesses/): stage adapters — `PlaywrightE2EHarness` (subprocess pytest + JUnit XML, zero-collected suites = ERROR), `AgentPlanHarness`/`AgentExecuteHarness`/`HealStageHarness` (bridges existing `engine.runner.AutonomousTestRunner` with zero edits to v1 code), `DeepEvalHarness` (skips with reason when deepeval absent, gates on `ATLC_EVAL_THRESHOLD`), `PromptfooHarness` (generates `promptfooconfig.yaml` mapping the resolved backend onto Promptfoo providers, runs the CLI, skips with reason when Node/npx missing).
+  - [`atlc/reporting.py`](atlc/reporting.py): `QualityGate` (E2E pass ratio + DeepEval + red-team checks; skipped tests never fail a gate), `ATLCReportWriter` (JSON + markdown run reports), `GateStageHarness`.
+  - [`atlc/cli.py`](atlc/cli.py) + `atlc/__main__.py`: `python -m atlc run|backends|stages|validate`; exit code 0 only when the gate passes.
+- **Tests**: 30 hermetic unit tests under [`tests/atlc/`](tests/atlc/) (settings, registry, orchestrator short-circuit, gate decisions, report writer, harness offline paths, CLI) plus an opt-in DeepEval suite skeleton in [`tests/atlc/evals/`](tests/atlc/evals/) (`ATLC_EVAL_LIVE=1` to run).
+- **Config**: `pyproject.toml` (`[project.optional-dependencies] atlc`, `atlc` console script, `yaml` mypy override, `atlc` in isort first-party), `requirements.txt` (pyyaml + commented optional extras), `.env.example` (full ATLC variable contract).
+
+### Verified
+- `python -m pytest tests/atlc -q` → **30 passed, 1 skipped** (skipped case is the deepeval-present branch of the gracefulness test).
+- End-to-end smoke: `ATLC_LLM_BACKEND=echo ATLC_E2E_TESTPATHS=tests/atlc python -m atlc run --stages execute,gate` → `verdict=pass` with JSON + markdown artifacts in `output/atlc/`.
+
+## [2.0.3] - 2026-12-03
+
+### Verified (Full `v2/` Docker Quality Gate)
+- **Containerized CI Gate Passed (`docker compose run --rm gate`)**:
+  - `ruff check src tests`: `All checks passed!` (fixed `B008` in [`tools.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/interfaces/api/routes/tools.py#L24), import sorting/cleanup in `test_phase4_tools_and_facade.py` and `test_phase5_tools_and_playbooks.py`).
+  - `black --check src tests`: `65 files would be left unchanged.`
+  - `mypy src` (`strict = true`): `Success: no issues found in 51 source files` (added `@runtime_checkable` to `PlaybookRepoPort` in [`ports.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/domain/ports.py#L56) and `isinstance` check in [`runner.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/application/runner.py#L214-L218)).
+  - `alembic upgrade head`: cleanly applied `20261202_0001 -> 20261203_0002`.
+  - `pytest -v tests`: **34 passed in 23.46s** (5 integration tests including Chromium E2E, SQLite DB, Playbooks/Tools/HITL API + HTMX UI, and 29 unit tests).
+
+### Added & Planned
+- **Playbooks & Reusable Tools Hygiene & Gate-Readiness Pass (`v2/`)**:
+  - Replaced `assert` statements in [`v2/src/agentic_qa/tools/alm_tools.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/tools/alm_tools.py#L26-L38) with explicit `ValueError` checks and wrapped all lines > 100 chars across `v2/src/` and `v2/tests/unit/`.
+  - Verified across all 68 Python files (`Untyped defs: []`, `Asserts in src: []`, `Long lines (>100): []`) and re-ran `pytest -v tests/unit` (**29 passed in 0.75s**).
+- **Playbooks & Reusable Tools Phase 6 (`v2/` FastAPI Endpoints, HTMX Playbook Runner & HITL UI)**:
+  - Extended [`v2/src/agentic_qa/domain/api_schemas.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/domain/api_schemas.py) (`ToolCatalogItem`, `PlaybookInfoResponse`, `PlaybookRunRequest`, `PlaybookStepLogResponse`, `PlaybookExecutionResponse`, `ApproveRunRequest`) and [`v2/src/agentic_qa/playbooks/loader.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/playbooks/loader.py) (`spec.name` lookup fallback).
+  - Created [`v2/src/agentic_qa/interfaces/api/routes/tools.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/interfaces/api/routes/tools.py) (`GET /api/v1/tools`) and [`v2/src/agentic_qa/interfaces/api/routes/playbooks.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/interfaces/api/routes/playbooks.py) (`GET /api/v1/playbooks`, `POST /api/v1/playbooks/{playbook_name}/run`, `GET /api/v1/playbooks/runs`, `GET /api/v1/playbooks/runs/{run_id}`, `POST /api/v1/runs/{run_id}/approve`), and wired `ToolRegistry`, `PlaybookLoader`, `PlaybookRunner`, and background task cleanup into [`v2/src/agentic_qa/interfaces/api/app.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/interfaces/api/app.py).
+  - Extended [`v2/src/agentic_qa/ui/renderer.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/ui/renderer.py), [`v2/src/agentic_qa/ui/templates/dashboard.html`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/ui/templates/dashboard.html), and [`v2/src/agentic_qa/interfaces/api/routes/ui.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/interfaces/api/routes/ui.py) with [`partials/playbook_status.html`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/ui/templates/partials/playbook_status.html) and [`partials/tools_catalog.html`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/ui/templates/partials/tools_catalog.html) for live HTMX polling and HITL Approve/Reject actions.
+  - Added [`v2/tests/unit/test_phase6_ui_rendering.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/tests/unit/test_phase6_ui_rendering.py) and [`v2/tests/integration/test_playbooks_api.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/tests/integration/test_playbooks_api.py); verified `AST OK across all files: 68`, `Boundary violations: []`, and `29 passed` in `v2/tests/unit`.
+- **Playbooks & Reusable Tools Phase 5 (`v2/` DevSecOps, RAG, ALM Tools & Playbooks)**:
+  - Created [`v2/src/agentic_qa/tools/security_tools.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/tools/security_tools.py) (`security.scan_ast`, `security.patch_ast_safe` with `.bak` backup & `ast.parse` guard, `security.compute_residual_risk`), extended [`v2/src/agentic_qa/tools/llm_tools.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/tools/llm_tools.py) with `llm.synthesize_rag_items` and `llm.evaluate_rag_quality`, created [`v2/src/agentic_qa/tools/alm_tools.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/tools/alm_tools.py) (`alm.ado_create_story`, `alm.ado_sync_result`, `alm.ado_create_bug`), and added `build_default_tool_registry` in [`v2/src/agentic_qa/tools/__init__.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/tools/__init__.py).
+  - Created [`v2/src/agentic_qa/playbooks/definitions/devsecops_audit.yaml`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/playbooks/definitions/devsecops_audit.yaml), [`rag_quality_gate.yaml`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/playbooks/definitions/rag_quality_gate.yaml), and [`full_release_gate.yaml`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/playbooks/definitions/full_release_gate.yaml).
+  - Added [`v2/tests/unit/test_phase5_tools_and_playbooks.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/tests/unit/test_phase5_tools_and_playbooks.py) and verified `27 passed` across `v2/tests/unit`.
+- **Playbooks & Reusable Tools Phase 4 (`v2/` E2E Tools, `e2e_self_heal.yaml` & `Runner` Facade)**:
+  - Created [`v2/src/agentic_qa/tools/llm_tools.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/tools/llm_tools.py) (`llm.plan_requirement`, `llm.generate_action`), [`v2/src/agentic_qa/tools/browser_tools.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/tools/browser_tools.py) (`BrowserSessionManager`, `browser.navigate`, `browser.click`, `browser.fill`, `browser.extract_state`, `browser.run_plan`, `browser.audit_vitals_and_a11y`), [`v2/src/agentic_qa/tools/healer_tools.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/tools/healer_tools.py) (`healer.verify_locator`, `healer.upsert_locator`, `healer.repair_selector`), and [`v2/src/agentic_qa/tools/report_tools.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/tools/report_tools.py) (`report.export_html_and_json`, `report.export_pytest_code`, `report.bundle_notebooklm`).
+  - Created [`v2/src/agentic_qa/playbooks/definitions/e2e_self_heal.yaml`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/playbooks/definitions/e2e_self_heal.yaml) and refactored [`v2/src/agentic_qa/application/runner.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/application/runner.py) (`AutonomousTestRunner`) into a backward-compatible facade delegating to `PlaybookRunner` (with `validate_target_url_safety` hosted in [`v2/src/agentic_qa/application/executor.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/application/executor.py)).
+  - Added [`v2/tests/unit/test_phase4_tools_and_facade.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/tests/unit/test_phase4_tools_and_facade.py) and verified `23 passed` across `v2/tests/unit`.
+- **Playbooks & Reusable Tools Phase 3 (`v2/` Graph Engine, Loader & System Tools)**:
+  - Created [`v2/src/agentic_qa/playbooks/loader.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/playbooks/loader.py) and [`v2/src/agentic_qa/playbooks/__init__.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/playbooks/__init__.py) (`PlaybookLoader` with path-traversal guard, graph edge/entry validation, and tool registry verification).
+  - Created [`v2/src/agentic_qa/playbooks/engine.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/playbooks/engine.py) (`PlaybookRunner` with type-preserving AST-free `{{ state.* }}`/`{{ ctx.* }}` template resolver, per-edge `max_retries`, `max_transitions` circuit breaker, `SecurityMasker` state sanitization, cleanup hook, and HITL `run`/`resume`).
+  - Created [`v2/src/agentic_qa/tools/system_tools.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/tools/system_tools.py) (`HumanApprovalTool`, `AssertGateTool`) and exported them in [`v2/src/agentic_qa/tools/__init__.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/tools/__init__.py).
+  - Added [`v2/tests/unit/test_playbook_engine.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/tests/unit/test_playbook_engine.py) and verified `19 passed` across `v2/tests/unit`.
+- **Playbooks & Reusable Tools Phase 2 (`v2/` DB Persistence & Additive Alembic Migration)**:
+  - Added `PlaybookExecutionORM` and `PlaybookStepLogORM` to [`v2/src/agentic_qa/infrastructure/db/models.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/infrastructure/db/models.py#L117-L166) and exported them in [`v2/src/agentic_qa/infrastructure/db/__init__.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/infrastructure/db/__init__.py).
+  - Created additive Alembic migration [`v2/migrations/versions/20261203_0002_playbook_executions.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/migrations/versions/20261203_0002_playbook_executions.py) (`revision = "20261203_0002"`, `down_revision = "20261202_0001"`).
+  - Implemented `PlaybookRepoPort` methods (`create_playbook_execution`, `record_playbook_step`, `mark_run_paused`, `mark_run_completed`, `get_playbook_execution`, `list_playbook_executions`) on `TenantScopedRunRepository` in [`v2/src/agentic_qa/infrastructure/db/repositories.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/infrastructure/db/repositories.py#L118-L390) with optional `SecurityMasker` sanitization and strict tenant scoping.
+  - Added integration test [`v2/tests/integration/test_playbook_db.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/tests/integration/test_playbook_db.py).
+- **Playbooks & Reusable Tools Phase 1 (`v2/` Domain Contracts & `ToolRegistry`)**:
+  - Updated [`v2/pyproject.toml`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/pyproject.toml) to include `pyyaml`, `types-PyYAML`, and `playbooks/definitions/*.yaml` package data.
+  - Created [`v2/src/agentic_qa/domain/playbook_contracts.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/domain/playbook_contracts.py) (`ToolContext`, `ToolResult`, `EdgeCondition`, `PlaybookStep`, `PlaybookSpec`, `PlaybookExecutionSummary`), extended [`v2/src/agentic_qa/domain/ports.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/domain/ports.py) with `PlaybookRepoPort`, and updated [`v2/src/agentic_qa/domain/__init__.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/domain/__init__.py).
+  - Created [`v2/src/agentic_qa/tools/base.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/tools/base.py) and [`v2/src/agentic_qa/tools/__init__.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/src/agentic_qa/tools/__init__.py) (`BaseTool`, `@register_tool`, `ToolRegistry`, `invoke_tool_timed`).
+  - Added [`v2/tests/unit/test_playbook_contracts_and_registry.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/v2/tests/unit/test_playbook_contracts_and_registry.py) and verified `15 passed` across `v2/tests/unit`.
+- **Playbooks & Reusable Tools Architecture Plan (`updatedImplementationPlan.md`)**:
+  - Created [`updatedImplementationPlan.md`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatestBook/updatedImplementationPlan.md) defining the 6-phase plan to separate declarative **Playbooks** (`v2/src/agentic_qa/playbooks/`) from stateless **Tools** (`v2/src/agentic_qa/tools/`) within the existing `v2/` hexagonal architecture.
+  - Aligned proposed contracts (`playbook_contracts.py`, `ToolRegistry`, `PlaybookRunner`) with existing `v2/` domain models, `LocatorRepoPort.register_heal`, `BrowserPort.extract_page_state`, additive Alembic migration (`20261203_0002`), FastAPI/HTMX HITL routes, and `v2/pyproject.toml` (`pyyaml`, `types-PyYAML`).
+
+---
+
+## [2.0.2] - 2026-12-02
+
+### Documented
+- **Workflow Diagrams & Project Mindmap (`WorkflowDiagram.md` & `Workflow.md`)**:
+  - Created [`WorkflowDiagram.md`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/WorkflowDiagram.md) containing the unified v1 + v2 End-to-End System Workflow Diagram, Runtime Self-Healing Sequence Diagram, visual Mermaid Architecture Mindmap (`flowchart LR`), and hierarchical text Mindmap outline.
+  - Updated [`Workflow.md`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/Workflow.md) with a link to `WorkflowDiagram.md`, v2 Quick Command Cheat Sheet entries, and Step 14 covering the `v2/` FastAPI, SQLite/Alembic, HTMX UI, and Python 3.11 Docker pipeline.
+
+---
+
+## [2.0.1] - 2026-12-02
+
+### Deployed & Configured
+- **Local Docker Deployment (`agentic_qa_v2_app`)**:
+  - Parameterized host port via `APP_HOST_PORT` (default `8085`) in [`v2/docker-compose.yml`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/docker-compose.yml) and [`v2/.env.example`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/.env.example) after detecting existing service `resumecareerpost-backend-1` bound to port `8000`.
+  - Provisioned gitignored `v2/.env` (with randomized `API_AUTH_TOKEN`), `v2/data/`, and `v2/output/`, and deployed `agentic_qa_v2_app` (`v2-app:latest`) healthy on `http://127.0.0.1:8085`.
+
+---
+
+## [2.0.0] - 2026-12-02
+
+### Added & Verified
+- **6-Phase Production Rebuild — Phase 6 (Production Build, CI/CD & Local Python 3.11 Docker Pipeline in `v2/`)**:
+  - Added [`v2/scripts/run_gates.sh`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/scripts/run_gates.sh), crash-consistent online SQLite backup utility [`v2/scripts/backup_sqlite.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/scripts/backup_sqlite.py), real Chromium E2E test [`v2/tests/integration/test_e2e_playwright.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/tests/integration/test_e2e_playwright.py), and GitHub Actions workflow [`.github/workflows/v2_ci.yml`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/.github/workflows/v2_ci.yml).
+  - Hardened [`v2/Dockerfile`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/Dockerfile) and [`v2/docker-compose.yml`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/docker-compose.yml) with `HEALTHCHECK`, `restart: unless-stopped`, and full Python 3.11 `gate` execution (`ruff`, `black`, `mypy`, `alembic upgrade head`, `pytest`).
+
+---
+
+## [2.0.0-phase5] - 2026-12-02
+
+### Added & Hardened
+- **6-Phase Production Rebuild — Phase 5 (End-to-End Integration & Hardening in `v2/`)**:
+  - Added [`ActionExecutor`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/src/agentic_qa/application/executor.py) & `FailureInterceptor` and wired full live step execution, candidate verification, healing retry, and DB persistence into [`AutonomousTestRunner`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/src/agentic_qa/application/runner.py) alongside SSRF URL protection (`validate_target_url_safety`).
+  - Added [`middleware.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/src/agentic_qa/interfaces/api/middleware.py) with sliding-window `RateLimitMiddleware` (`429` + `Retry-After`), `SecurityHeadersMiddleware` (`CSP`, `X-Frame-Options: DENY`, `nosniff`), `RequestLoggingMiddleware` (`X-Request-ID` + masked paths), and global exception boundaries.
+  - Updated [`ui.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/src/agentic_qa/interfaces/api/routes/ui.py) with HTMX out-of-band `#kpi-container` updates on run completion, and added [`v2/tests/unit/test_executor_and_healer.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/tests/unit/test_executor_and_healer.py) plus rate-limit/header/SSRF checks in [`v2/tests/integration/test_api_and_db.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/tests/integration/test_api_and_db.py).
+
+---
+
+## [2.0.0-phase4] - 2026-12-02
+
+### Added
+- **6-Phase Production Rebuild — Phase 4 (Modular UI & State Management in `v2/`)**:
+  - Separated presentational templates ([`v2/src/agentic_qa/ui/templates/`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/src/agentic_qa/ui/templates/dashboard.html)) and stylesheet ([`app.css`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/src/agentic_qa/ui/static/app.css)) from smart FastAPI UI container routes ([`ui.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/src/agentic_qa/interfaces/api/routes/ui.py)).
+  - Implemented auto-escaped [`DashboardRenderer`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/src/agentic_qa/ui/renderer.py) (`select_autoescape=True`), HTMX loading indicators (`#run-spinner`), error boundary banner (`partials/error_banner.html` via `HX-Retarget`), `HttpOnly` HMAC session cookie auth (`auth.py`), and static HTML report export (`static_report.html`).
+  - Declared template/static package-data in `v2/pyproject.toml` and added XSS/template unit tests in [`v2/tests/unit/test_ui_renderer.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/tests/unit/test_ui_renderer.py).
+
+---
+
+## [2.0.0-phase3] - 2026-12-02
+
+### Added
+- **6-Phase Production Rebuild — Phase 3 (Database Schema, Alembic Migrations & FastAPI Backend in `v2/`)**:
+  - Defined domain models and architectural `Protocol` ports in [`v2/src/agentic_qa/domain/`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/src/agentic_qa/domain/__init__.py) (`test_plan.py`, `page_state.py`, `execution.py`, `ports.py`, `api_schemas.py`).
+  - Built normalized async SQLite ORM models (`test_runs`, `step_results`, `healing_audits`, `healed_locators`), SQLite WAL/FK pragmas, tenant-isolated repositories (`TenantScopedLocatorRepository`, `TenantScopedRunRepository`), and Alembic migration [`20261202_0001_initial_schema.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/migrations/versions/20261202_0001_initial_schema.py).
+  - Implemented [`SecurityMasker`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/src/agentic_qa/infrastructure/security/masker.py) (secret masking + `<<<UNTRUSTED_DOM_DATA_START>>>` prompt-injection isolation), `MockLLMAdapter`/`OllamaLLMAdapter`, `PlaywrightBrowserAdapter`, DI `AutonomousTestRunner`, and FastAPI app ([`app.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/src/agentic_qa/interfaces/api/app.py)) with constant-time Bearer auth (`hmac.compare_digest`) and `X-Tenant-ID` scoping.
+  - Added [`v2/tests/unit/test_domain_and_security.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/tests/unit/test_domain_and_security.py) and [`v2/tests/integration/test_api_and_db.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/tests/integration/test_api_and_db.py); updated `v2/Dockerfile` and `v2/docker-compose.yml` for Alembic migrations.
+
+---
+
+## [2.0.0-phase2] - 2026-12-02
+
+### Added
+- **6-Phase Production Rebuild — Phase 2 (Environment, Tooling & Configuration Setup in `v2/`)**:
+  - Created clean-room project skeleton in `v2/`: [`v2/pyproject.toml`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/pyproject.toml) (Python 3.11+, Ruff/Black/Mypy strict config, Pytest asyncio), [`v2/.env.example`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/.env.example), [`v2/.gitignore`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/.gitignore), [`v2/.dockerignore`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/.dockerignore), [`v2/Dockerfile`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/Dockerfile) (Python 3.11 + Playwright Chromium + non-root `appuser`), and [`v2/docker-compose.yml`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/docker-compose.yml) (`app` + local `gate` runner).
+  - Implemented strict Pydantic v2 configuration [`v2/src/agentic_qa/config/settings.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/src/agentic_qa/config/settings.py) with `SecretStr` redaction, URL validation, and cross-field production/provider/ADO validators.
+  - Added Phase 2 unit tests [`v2/tests/unit/test_settings.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/v2/tests/unit/test_settings.py).
+
+---
+
+## [1.8.1] - 2026-12-02
+
+### Audited
+- **6-Phase Production Rebuild — Phase 1 (Architecture Audit & Folder Blueprint)**:
+  - Audited existing framework modules (`config/settings.py`, `agents/base_agent.py`, `agents/azure_user_story_agent.py`, `agents/test_case_agent.py`, `core/browser_manager.py`, `core/dom_extractor.py`, `core/locator_registry.py`, `core/reporter.py`, `core/azure_test_sync.py`, `engine/runner.py`, `engine/executor.py`, `requirements.txt`, `pyproject.toml`) alongside [`prototype/`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/prototype/package.json).
+  - Documented coupling, security/XSS/prompt-injection, concurrency, and resource-lifecycle gaps, defined the production modular folder blueprint, pinned Python 3.11 + Docker dependency baseline, and raised Phase 2/3/4 scoping questions.
+
+---
+
+## [1.8.0-prototype] - 2026-12-02
+
+### Added
+- **Clean-Room Refactor Prototype & Structural `package.json` Manifest (`prototype/`)**:
+  - Created [`prototype/package.json`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/prototype/package.json) feeding the exact layer topology (`config`, `schema`, `core`, `agents`, `engine`, `tests`), Python/Playwright dependencies, scripts, invariants, and legacy-to-target `refactorTargets` for AI-assisted refactoring.
+  - Created [`prototype/README.md`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/prototype/README.md) and mirrored clean-room Python source tree under `prototype/src/` (`settings.py`, `contracts.py`, refactored async context-manager [`browser_manager.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/prototype/src/core/browser_manager.py), `dom_extractor.py`, `locator_registry.py`, `security_masker.py`, `governance_and_eval.py`, `base_agent.py`, and dependency-injected `runner.py`).
+  - Added offline contract & smoke test suite [`prototype/tests/test_prototype_smoke.py`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/prototype/tests/test_prototype_smoke.py).
+
+---
+
+## [1.7.4] - 2026-11-29
+
+### Documented
+- **55-Phase Clean-Room Build Curriculum (Batch 2: Module B, Phases 6–10)**:
+  - Appended Phases 6–10 to [`ReverseEngineering.md`](file:///d:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/ReverseEngineering.md): local Ollama daemon setup & REST verification, pulling `llama3.2` + `nomic-embed-text` with Python smoke checks, typed Pydantic `.env` configuration (`configs/settings.py`), async `BrowserSession` Playwright wrapper with tracing/screenshots (`src/core/browser.py`), and ordered multi-strategy semantic locator fallback (`src/pages/locator_helper.py`) with `pytest.ini` and `tests/test_smoke_locators.py`.
+
+---
+
+## [1.7.3] - 2026-11-27
+
+### Documented
+- **Reverse-Engineering Blueprint & 55-Phase Clean-Room Build Curriculum (Batch 1: Phases 1–5)**:
+  - Audited existing framework modules (`main.py`, `agents/`, `core/`, `engine/`, `schema/`, `config/`, `tests/`, CI/CD workflows) to produce the complete Reverse-Engineering Blueprint (System Topology, ASCII Data Flow Diagram, Dependency & Module Map, and Core Design Patterns).
+  - Delivered Module A (Phases 1–5) beginner-friendly build guide with exact commands, complete runnable files, and verification steps.
+
+---
+
+## [1.7.2] - 2026-11-26
+
+### Added & Reported
+- **Per-Task Token Usage Report & Reusable Master Prompt**:
+  - Aggregated observed per-task token telemetry from conversation transcript (`cb9f5ee8-a516-4128-b1bf-2b7fec65c003`) via scratch utility [`token_report.py`](file:///C:/Users/user/.gemini/antigravity/brain/cb9f5ee8-a516-4128-b1bf-2b7fec65c003/scratch/token_report.py) and documented visibility gaps for external projects and account remaining quota.
+  - Authored a reusable parameterized Master Prompt covering QEA Transformation, AI Assurance & Governance, RAGAS/DeepEval Quality Gating, Executive Risk Summaries, and engineering governance.
+
+---
+
+## [1.7.1] - 2026-11-26
+
+### Documented
+- Synchronized [`Workflow.md`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/Workflow.md) (Step 13 & Quick Command Cheat Sheet) and [`userguide.md`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/userguide.md) (Section 13) with CLI usage, outputs, and test commands for QEA Transformation Roadmaps, AI Assurance & Governance, RAGAS/DeepEval Suites, and Executive Risk Summaries.
+
+---
+
+## [1.7.0] - 2026-11-26
+
+### Added & Enhanced
+- **Enterprise QEA Transformation Roadmaps (`schema/qea_roadmap.py`, `core/qea_roadmap_engine.py`)**:
+  - Implemented 5-dimension QA maturity assessment (Levels 1–5), phased wave readiness gating, and benefits realisation ROI tracking (automation uplift, defect leakage reduction, MTTR reduction, monthly hours saved, annual cost avoidance).
+- **AI Assurance & Governance (`schema/ai_governance.py`, `agents/ai_assurance_agent.py`)**:
+  - Added GenAI Risk Register aligned to NIST AI RMF & OWASP LLM Top 10, documentation completeness validation (`ModelCard`, `PromptCard`, `DatasetDatasheet`), runtime monitoring threshold alerts, and Responsible AI compliance reporting.
+- **RAGAS-Aligned Evaluation Pipeline (`core/rag_evaluator.py`, `schema/rag_eval.py`)**:
+  - Upgraded Faithfulness (claim-level verification), Answer Relevancy, Contextual Precision (rank-weighted AP@K with adversarial prompt-injection decoy filtering), Contextual Recall (statement-level attribution), fast `mock` short-circuiting, and Retriever-vs-Generator bottleneck diagnostics.
+- **DeepEval-Style LLM Test Design & Executive Risk Reporting (`core/llm_test_suite.py`, `core/executive_risk_reporter.py`)**:
+  - Implemented Accuracy (with out-of-scope refusal parity), Hallucination contradiction detection, Bias/Fairness scanning, Multi-Run Stability scoring, immutable evidence records, and non-technical HTML/JSON/Markdown Executive Risk Summaries.
+- **CLI, CI/CD & Tests**:
+  - Added `--qea-roadmap`, `--ai-assurance`, and `--rag-data` options to [`main.py`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/main.py), updated [`azure-pipelines.yml`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/azure-pipelines.yml) & [`.github/workflows/rag_eval.yml`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/.github/workflows/rag_eval.yml), and added [`tests/test_qea_roadmap.py`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/tests/test_qea_roadmap.py), [`tests/test_ai_governance.py`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/tests/test_ai_governance.py), and [`tests/test_deepeval_suite.py`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/tests/test_deepeval_suite.py).
+
+---
+
+## [1.6.2] - 2026-11-25
+
+### Planned
+- **Enterprise QEA Transformation, AI Assurance & RAGAS/DeepEval Integration Plan**:
+  - Designed phased implementation roadmap integrating QEA Transformation Roadmaps (maturity model L1–L5, estate rollout waves, benefits realisation tracking), AI Assurance & Governance (risk register, monitoring framework, Model/Prompt/Data documentation standards, compliance reporting), RAGAS-aligned evaluation pipeline upgrades, and DeepEval-style LLM test design (Accuracy, Hallucination, Bias, Stability, and non-technical executive risk summaries).
+  - Updated [`PLAN.md`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/PLAN.md) (Section 16, Steps 50–57) and [`dev_Jornal.md`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/dev_Jornal.md).
+
+---
+
+## [1.6.1] - 2026-11-25
+
+### Audited & Documented
+- **End-to-End Project Process Audit & Step-Wise Workflow Synthesis**:
+  - Reviewed all active project entrypoints (`main.py`, `synthesizer_local.py`, `conftest.py`), CI/CD definitions (`azure-pipelines.yml`, `.github/workflows/rag_eval.yml`), RAG gating skill (`.agents/skills/rag-quality-gating/SKILL.md`), Azure DevOps REST specs (`CreateUserStory.md`, `CreateTestCases.md`), and documentation (`Workflow.md`, `PLAN.md`, `userguide.md`, `Job_Step_Execution_Breakdown.md`).
+  - Delivered a consolidated Step-Wise Workflow Diagram (Mermaid) and step-by-step operational process covering all lifecycle phases, decision branches, inputs/outputs, and working-tree verification notes.
+  - Updated [`PLAN.md`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/PLAN.md) and [`dev_Jornal.md`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevopsLatest/dev_Jornal.md).
+
+---
+
+## [1.6.0] - 2026-11-05
+
+### Added & Planned
+- **Interactive Scratch-Build Mentorship & Parallel Automation Project Architecture**:
+  - Initiated step-by-step master educational curriculum for rebuilding the Autonomous Agentic Playwright framework from first principles.
+  - Formulated 3 parallel candidate automation project designs sharing identical underlying concepts (Pydantic models, Playwright async engine, DOM accessibility extraction, agentic triad planner/generator/healer, persistent locator caching, HTML reporting, and CI/CD):
+    1. *Autonomous Web Data Extraction & Intelligence Crawler* (Resilient Scraper).
+    2. *Autonomous Accessibility & UX Compliance Auditor* (Agentic a11y Engine).
+    3. *Autonomous Synthetic Workflow & Uptime Monitor* (Synthetic Transaction Bot).
+  - Outlined a modular 10-phase scratch-build roadmap.
+  - Authored Phase 1: Environment Setup, Architecture & Configuration Layer (`config/settings.py` with Pydantic v2 Settings).
+
+---
+
+## [1.5.2] - 2026-10-29
+
+### Fixed & Enhanced
+- **Dynamic Target URL Architecture & Elimination of Hardcoded Fallbacks**:
+  - Removed all hardcoded fallbacks to `"https://www.saucedemo.com"` across [`engine/executor.py`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/engine/executor.py#L31), [`engine/runner.py`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/engine/runner.py#L67), [`agents/planner_agent.py`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/agents/planner_agent.py#L81), and [`main.py`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/main.py#L125).
+  - Enhanced [`main.py`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/main.py) URL resolution pipeline:
+    - Automatically infers target URL from CLI `-u`/`--url`, positional URL, environment variable `$env:TARGET_URL`, settings `settings.TARGET_URL`, or requirement file content.
+    - Synchronizes the resolved URL to `settings.TARGET_URL` and `os.environ["TARGET_URL"]`.
+  - Harmonized [`engine/runner.py`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/engine/runner.py) and [`agents/planner_agent.py`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/agents/planner_agent.py):
+    - `plan.target_url`, `base_url`, and the first `ACTION_NAVIGATE` step dynamically receive the exact same URL throughout the complete test run.
+  - Verification:
+    - Executed `main.py -r tests/specs/OHRM-User-Guid.md` with zero `--url` argument: automatically inferred OrangeHRM URL, executing **11/11 Steps PASSED (100% Pass Rate)** in 11.79s.
+    - Full regression test suite: **40/40 tests PASSED (100%) in 2.40s**.
+    - Re-synchronized single-view dashboard: [`consolidated_report.html`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/output/artifacts/reports/consolidated_report.html) and [`index.html`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/output/artifacts/reports/index.html).
+
+---
+
+## [1.5.1] - 2026-10-29
+
+### Fixed & Optimized
+- **Ollama Timeout Diagnostics & Extended Client Latency**:
+  - Resolved empty exception warning `LLM call to ollama failed ()` by enhancing error formatting in `BaseAgent`: `f"{type(e).__name__}: {str(e) or repr(e)}"`.
+  - Identified root cause as `httpx.ReadTimeout` triggered because local CPU-bound inference for 3.2B parameter models takes ~24-32s per call, exceeding previous short timeouts.
+  - Upgraded `_call_ollama` client to use `httpx.Timeout(180.0, connect=5.0)` allowing local CPU generation without premature timeout disconnects while keeping connect checks fast.
+- **Resilient Pydantic v2 Schema Coercion (`GeneratorActionDecision` & `HealingDecision`)**:
+  - Added `AliasChoices` for flexible key mapping (`step_id`, `target_locator`, `action_type`, `value`, `reasoning`).
+  - Added pre-validators coercing `None` or empty string values to safe defaults, completely eliminating `ValidationError: target_locator Input should be a valid string`.
+  - Added list cleaning and generic-tag avoidance in `HealingDecision.clean_candidates`.
+- **Planner Agent Prompt Optimization & Input Condensation**:
+  - Added functional requirement pre-filtering in `PlannerAgent.plan_requirement`: strips non-functional sections, markdown Google Search links, and TOC metadata so CPU inference focuses exclusively on the critical UI test path.
+  - Added rule instructing the planner to generate 5-8 essential sequential steps, drastically reducing CPU token generation overhead from >180s down to ~30s.
+- **End-to-End Verification & Dashboard Refresh**:
+  - Live execution: `main.py --requirement tests/specs/OHRM-User-Guid.md --url https://opensource-demo.orangehrmlive.com/web/index.php/auth/login` achieved **11/11 Steps PASSED (100% Pass Rate)** in 43.02s.
+  - Full pytest regression suite: **40/40 tests PASSED (100%) in 3.16s**.
+  - Synchronized Single-View Consolidated Dashboard: [`consolidated_report.html`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/output/artifacts/reports/consolidated_report.html) and [`index.html`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/output/artifacts/reports/index.html).
+
+---
+
+## [1.5.0] - 2026-10-29
+
+### Added & Enhanced
+- **Ollama Provider Integration & Intelligent Fast-Failover (`agents/base_agent.py`)**:
+  - Installed official `ollama` (v0.6.3) client library into `.venv` and updated [`requirements.txt`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/requirements.txt).
+  - Implemented dynamic connection caching in `BaseAgent`:
+    - Added 2.0s connection timeout for local daemon polling.
+    - Added `_offline_providers` class-level cache to immediately short-circuit subsequent step requests to the heuristic engine if the daemon is offline.
+    - Reduced offline fallback execution time from 42.4s down to **8.54s**.
+- **Automated Execution (`main.py --provider ollama`)**:
+  - Executed `main.py --provider ollama` under Python 3.14.8 `.venv`:
+    - **6/6 Steps PASSED (100% Pass Rate)** in 8.54s.
+    - Verified zero interactive prompts or blocks.
+  - Regenerated master consolidated single-view report:
+    - [`output/artifacts/reports/consolidated_report.html`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/output/artifacts/reports/consolidated_report.html) (160 KB)
+    - [`output/artifacts/reports/index.html`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/output/artifacts/reports/index.html) (160 KB)
+  - Regression health: **40/40 tests passing (100%) in 2.26s**.
+
+---
+
+## [1.4.9] - 2026-10-29
+
+### Added & Enhanced
+- **Unified Requirement & Target Scope Variable Architecture**:
+  - Added centralized configuration fields `REQUIREMENT_FILE` and `TARGET_URL` to `FrameworkSettings` ([`config/settings.py`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/config/settings.py)).
+  - Harmonized parameter resolution hierarchy in [`main.py`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/main.py):
+    1. CLI Flags (`-r`/`--requirement` and `-u`/`--url`).
+    2. Environment Variables (`REQUIREMENT_FILE` and `TARGET_URL`).
+    3. Centralized Settings (`settings.REQUIREMENT_FILE` and `settings.TARGET_URL`).
+    4. Smart Requirement Domain Inference (`PlannerAgent` automatically infers `https://opensource-demo.orangehrmlive.com/web/index.php/auth/login` for OrangeHRM).
+  - Synchronized active requirement and base URL across all 11 autonomous agents and runners, establishing a single authoritative reference point.
+  - Eliminated unwanted interactive blocking prompt (`🌐 Enter Target Base URL...`) during normal CLI runs like `python main.py --provider ollama`; interactive input is now strictly gated behind `--interactive`.
+  - Harmonized [`synthesizer_local.py`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/synthesizer_local.py) to automatically inherit `settings.REQUIREMENT_FILE`.
+- **Live OrangeHRM Execution & Consolidated Dashboard Refresh**:
+  - Executed `python main.py --requirement tests/specs/OHRM-User-Guid.md --url https://opensource-demo.orangehrmlive.com/web/index.php/auth/login` using the new Python 3.14.8 virtual environment:
+    - **11/11 Steps PASSED (100%)** in 15.39s.
+  - Dynamically regenerated the single-view consolidated dashboard:
+    - [`output/artifacts/reports/consolidated_report.html`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/output/artifacts/reports/consolidated_report.html) (122 KB)
+    - [`output/artifacts/reports/index.html`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/output/artifacts/reports/index.html) (122 KB)
+  - Full test regression harness passed: **40/40 tests green in 1.81s**.
+
+---
+
+## [1.4.8] - 2026-10-29
+
+### Added & Configured
+- **Python 3.14.8 Portable Virtual Environment (`.venv`)**:
+  - Initialized dedicated project virtual environment at [`.venv/`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/.venv) using portable base interpreter `E:\AI_PORTABLE\PYTHON\python.exe` (Python 3.14.8).
+  - Configured workspace IDE mapping in [`.vscode/settings.json`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/.vscode/settings.json):
+    - Set `python.defaultInterpreterPath` to `${workspaceFolder}/.venv/Scripts/python.exe`.
+    - Enabled `python.terminal.activateEnvironment` for automatic shell environment activation.
+    - Configured VS Code test discovery for `pytest`.
+  - Installed all project runtime and test dependencies into `.venv`:
+    - `playwright` (v1.64.1), `pytest` (v9.2.0), `pytest-asyncio` (v1.4.1), `pydantic` (v2.14.1), `pydantic-settings` (v2.16.2), `python-dotenv`, `rich`, `jinja2`, `httpx`, `requests`, `openai`, `google-genai`.
+  - Verified Playwright browser engines launch seamlessly in new environment: Chromium 156.0, Firefox 157.0, and WebKit 27.2.
+  - Validated full test regression harness with `.venv\Scripts\pytest.exe`: **40/40 tests passed (100%) in 2.50s**.
+
+---
+
+## [1.4.7] - 2026-10-29
+
+### Added & Enhanced
+- **Consolidated Dynamic Single-View Quality & Intelligence Dashboard (`core/consolidator.py`)**:
+  - Engineered `ConsolidatedReporter` ([`core/consolidator.py`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/core/consolidator.py)) dynamically aggregating all test reporting facets into a unified, responsive single view:
+    1. **Playwright E2E Autonomous Execution**: OrangeHRM User Guide 11/11 Passed (100%), interactive status filters (`All`, `Passed`, `Failed`, `Healed`), full-text search, and expandable step accordions.
+    2. **Security Governance & Pen-Test Audit (`security_report`)**: 14 identified vulnerabilities, AST-validated auto-remediations with diffs, CVSS scores, residual risk score `0.0/100`, and Reviewer sign-off verdict `APPROVED_SECURE`.
+    3. **Pytest Unit Testing Suite (`unittesting_report`)**: Full 39/39 passing test cases grouped by 13 modules, durations in ms, and module search filters.
+    4. **LLM & RAG Quality Gating**: Faithfulness (0.969), Answer Relevancy (0.881), Contextual Precision (1.000), Contextual Recall (0.990), and synthetic golden dataset verification.
+    5. **Core Web Vitals & System Telemetry**: TTFB (317ms), FCP (1020ms), DOM interactive (1100ms), WCAG Accessibility (90.0%), and agent token telemetry.
+  - Interactive Single-View UX Architecture:
+    - Zero-reload dynamic tab switching with URL hash routing (`#tab-e2e`, `#tab-sec`, `#tab-unit`, `#tab-rag`, `#tab-vitals`).
+    - Top executive KPI summary bar highlighting real-time system health across all 5 domains.
+    - Synchronized output to both [`output/artifacts/reports/consolidated_report.html`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/output/artifacts/reports/consolidated_report.html) and [`output/artifacts/reports/index.html`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/output/artifacts/reports/index.html).
+  - Added dedicated unit tests in [`tests/test_consolidator.py`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/tests/test_consolidator.py) (full suite passing: 40/40 tests in 2.23s).
+
+---
+
+## [1.4.6] - 2026-10-29
+
+### Removed & Cleaned
+- **Unwanted Stale & Intermediate Report Directory Purge**:
+  - Removed 15 stale, duplicate, and intermediate test report artifacts from `output/artifacts/reports/`:
+    - `execution_report_chromium.html` & `.json` (redundant duplicate of primary report)
+    - `execution_report_firefox.html` & `.json` (stale SauceDemo matrix runs from earlier)
+    - `execution_report_webkit.html` & `.json` (stale SauceDemo matrix runs from earlier)
+    - `index.html` (multi-card portal linking to removed stale reports)
+    - `security_test_report.html` & `.json` (standalone security audit)
+    - `unit_test_report.html` (intermediate pytest suite run)
+    - `rag_eval_report.json` (intermediate RAG evaluation artifact)
+    - `test_advanced_report.html` & `.json` (intermediate test artifact)
+    - `test_e2e_report.html` & `.json` (intermediate test artifact)
+  - Preserved **ONLY** the single current valid test report:
+    - Dynamic Interactive HTML Report: [`output/artifacts/reports/execution_report.html`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/output/artifacts/reports/execution_report.html) (OrangeHRM User Guide 11/11 Passed, 100%)
+    - Structured Execution Data: [`output/artifacts/reports/execution_report.json`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/output/artifacts/reports/execution_report.json)
+
+### Enhanced & Hardened
+- **Test Artifact Isolation & Reporter Decoupling**:
+  - Refactored `Reporter.generate_html_report()` ([`core/reporter.py`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/core/reporter.py)):
+    - Supported absolute file paths for seamless test-sandbox redirection.
+    - Set `mirror_browser=False` and `generate_portal=False` by default to prevent unsolicited side-effect files from cluttering the reports directory.
+  - Refactored Pytest Suites for Complete Artifact Sandboxing:
+    - [`tests/test_advanced_features.py`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/tests/test_advanced_features.py): Redirected report verification to pytest `tmp_path`.
+    - [`tests/test_end_to_end.py`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/tests/test_end_to_end.py): Redirected end-to-end execution verification to pytest `tmp_path`.
+    - [`tests/test_rag_pipeline.py`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/tests/test_rag_pipeline.py): Redirected RAG evaluation JSON report generation to pytest `tmp_path`.
+  - Verified 38/38 unit and regression tests pass with 0 files leaked into `output/artifacts/reports/`.
+
+---
+
+## [1.4.5] - 2026-10-29
+
+### Added & Enhanced
+- **Dynamic Interactive Reporting Architecture & Master Portal (`output/artifacts/reports/index.html`)**:
+  - Re-architected `Reporter` ([`core/reporter.py`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/core/reporter.py)) to deliver interactive dynamic reports:
+    - **Real-Time Step Filter Toolbar**: Instant JavaScript filters for `All`, `Passed`, `Failed`, and `Healed` status categories with live item count badges.
+    - **Instant Live Search**: Client-side full-text search input filtering steps, locators, and descriptions dynamically on keyup.
+    - **Expandable Step Accordion**: Click-to-expand details revealing action logs, locator definitions, error traces, and Set-of-Marks visual screenshots.
+    - **Rich Header Telemetry**: Scenario title, target URL, execution start/end timestamps, duration, and browser engine tags (`CHROMIUM`, `FIREFOX`, `WEBKIT`).
+    - **Automatic Multi-Report Mirroring**: Simultaneously updates `execution_report.html`, `execution_report_{browser}.html`, and corresponding JSON artifacts after every run.
+  - Formulated Master Quality & Reporting Portal ([`output/artifacts/reports/index.html`](file:///e:/AI_PORTABLE/PROJECTS/playwrightFrameworkPythonAzureDevops/output/artifacts/reports/index.html)):
+    - Central hub dynamically linking Active E2E Execution, Chromium, Firefox, WebKit, Security Testing & Governance, and Pytest Suite reports.
+  - Refreshed all active dynamic reports on disk:
+    - `execution_report.html` (OrangeHRM User Guide, 11/11 Passed, 8.89s)
+    - `execution_report_chromium.html` (OrangeHRM User Guide, 11/11 Passed)
+    - `security_test_report.html` (Refreshed via `core.security_reporter`, Verdict: APPROVED_SECURE)
+    - `unit_test_report.html` (Refreshed via `pytest --html`, 39/39 passing)
+    - `index.html` (Master reporting dashboard)
+
+---
+
+## [1.4.4] - 2026-10-29
+
+### Added & Enhanced
+- **OrangeHRM Live End-to-End User Guide Journey Execution (100% Pass)**:
+  - Executed 11-step complete live user journey against `https://opensource-demo.orangehrmlive.com/web/index.php/auth/login` based on `tests/specs/OHRM-User-Guid.md`.
+  - Achieved **100% pass rate (11/11 steps passed, 0 failures, 0 healing retries)** in 9.31 seconds.
+  - Implemented OrangeHRM specialized journey decomposition in `PlannerAgent`:
+    - Login authentication (`Admin` / `admin123`), branding container assertion, Dashboard header validation, Admin module navigation, User Management view validation, User Profile dropdown interaction, Logout dispatch, and login redirection assertion.
+  - Augmented `GeneratorAgent` and `HealerAgent` with robust OrangeHRM DOM element candidates:
+    - User input: `input[name='username']`, `input[placeholder*='Username']`
+    - Password: `input[name='password']`, `input[placeholder*='Password']`
+    - Submit: `button[type='submit']`, `.orangehrm-login-button`
+    - Admin nav: `a[href*='admin']`, `.oxd-main-menu-item:has-text('Admin')`
+    - User Profile: `.oxd-userdropdown-tab`, `.oxd-userdropdown-name`
+    - Logout: `a[href*='logout']`, `a.oxd-userdropdown-link:has-text('Logout')`
+- **Report Isolation & Pytest Clobber Prevention**:
+  - Parameterized `AutonomousTestRunner.run(output_filename=...)` and `Reporter.generate_html_report(output_filename=...)`.
+  - Configured `tests/test_end_to_end.py` to output to `test_e2e_report.html` during test suite runs, preventing regression runs from clobbering user-facing CLI execution reports.
+  - Regenerated and verified authoritative user-facing reports:
+    - HTML Dashboard: `output/artifacts/reports/execution_report.html` (Scenario: OrangeHRM User Guide, 11/11 Passed, 9.31s)
+    - Execution JSON: `output/artifacts/reports/execution_report.json`
+    - Playwright Trace: `output/artifacts/traces/trace_1793245224.zip`
+    - Video Recording: `output/artifacts/videos/page@ed6898871ce951f7283d8a3045b68118.webm`
+    - Core Web Vitals: TTFB 317ms, FCP 1020ms, Accessibility 90.0/100.
+
+---
+
+## [1.4.3] - 2026-10-29
+
+### Added & Enhanced
+- **Amazon 20 Requirements Live Execution & Diagnostic Hardening**:
+  - Executed 20-step autonomous test journey against live `https://www.amazon.in` via `python main.py --requirement amazon_20_requirements.md --url https://www.amazon.in.`.
+  - Verified 14/20 steps successfully passed (navigation, search keywords, search submit button click, results container visibility, and cart navigation).
+  - Generated comprehensive execution artifacts:
+    - HTML Dashboard: `output/artifacts/reports/execution_report.html`
+    - Execution JSON: `output/artifacts/reports/execution_report.json`
+    - Playwright Trace: `output/artifacts/traces/trace_1793238150.zip`
+    - Execution Video: `output/artifacts/videos/page@c768ac54834463cfe6a66e22671d3d07.webm`
+  - Performed deep trace and DOM structure analysis diagnosing Step 6 timeout:
+    - In modern Amazon search result cards, the `<a>` element wraps the `<h2>` element (`<a href="..."><h2 ...><span>...</span></h2></a>`), causing `.s-result-item h2 a` selectors to fail.
+    - Updated `GeneratorAgent` with inverted DOM hierarchy selectors: `[data-component-type='s-search-result'] h2`, `[data-component-type='s-search-result'] a:has(h2)`, and `[data-cy='title-recipe'] a`.
+    - Enhanced `HealerAgent` with specialized product item heuristic candidates to prevent generic fallback degradation.
+    - Integrated automatic `scroll_into_view_if_needed(timeout=3000)` into `ActionExecutor.execute_step_action` before click dispatches.
+
+---
+
+## [1.4.2] - 2026-10-29
+
+### Added
+- **Multi-Browser Matrix Execution & Complete Artifacts Refresh**:
+  - Downloaded and registered Playwright browser binaries for Firefox 157.0 and WebKit 27.2.
+  - Executed full multi-browser test matrix across Chromium, Firefox, and WebKit against the unified `requirements.md` / `https://www.saucedemo.com`.
+  - Validated 100% pass rate across all three browser engines:
+    - **Chromium**: 6/6 steps passed in 4.79s (`output/artifacts/reports/execution_report_chromium.html`, `trace_1793236314.zip`, video `page@4d2f6efbb406bc09d297c72d7271d319.webm`).
+    - **Firefox**: 6/6 steps passed in 5.67s (`output/artifacts/reports/execution_report_firefox.html`, `trace_1793236360.zip`, video `page@8205928ec044fc49ae5fa4863af82d0f.webm`).
+    - **WebKit**: 6/6 steps passed (5 standard, 1 self-healed via dynamic semantic locator recovery) in 11.8s (`output/artifacts/reports/execution_report_webkit.html`, `trace_1793236462.zip`, video `page@4112af1ef4fa360716e0d944ff73451a.webm`).
+  - Refreshed full test suite HTML report in `output/artifacts/reports/unit_test_report.html` and JUnit XML `output/artifacts/junit/full-suite-results.xml` (39/39 tests passing across 13 modules in 3.21s).
+
+---
+
+## [1.4.1] - 2026-10-28
+
+### Added
+- **Comprehensive Workflow Guide & Architecture Diagrams (`Workflow.md`)**:
+  - Expanded `Workflow.md` from 8 baseline steps to 12 comprehensive operational workflows covering all 11 autonomous agents, core engines, and pipelines.
+  - Formulated 10 high-fidelity Mermaid diagrams:
+    1. Master End-to-End System Workflow Architecture.
+    2. Autonomous Exploratory Discovery & Crawling Workflow (`ExplorerAgent`).
+    3. Azure DevOps User Story Synchronization Flow (`AzureUserStoryAgent`).
+    4. Azure DevOps Test Cases with XML Steps & Reverse Traceability Links (`TestCaseCreateAgent`).
+    5. Playwright Autonomous Execution & Self-Healing Loop (`AutonomousTestRunner`, `HealerAgent`).
+    6. Closed-Loop Defect Management & Automated Bug Filing Workflow (`AzureResultSyncAgent`, `--auto-bug`).
+    7. LLM & RAG Quality Gating Pipeline with Golden Dataset Generation (`synthesizer_local.py`, `tests/test_rag_pipeline.py`).
+    8. Security Tri-Agent Governance & Safe Remediation Loop (`SecurityTesterAgent`, `SecurityDeveloperAgent`, `SecurityReviewerAgent`).
+    9. Google NotebookLM Knowledge Bundler & Sync Workflow (`SourceBundler`, `NotebookLMSync`).
+    10. Azure DevOps Multi-Stage CI/CD Pipeline & LangGraph State Machine Architecture (`azure-pipelines.yml`, `StateGraph`).
+  - Standardized all operational CLI commands to verified executable module paths (`python -m agents.*`, `python -m core.*`).
+  - Expanded Quick Command Reference cheat sheet and troubleshooting & diagnostics guide.
+- **Unified Requirements Specification & Cross-Step Alignment**:
+  - Authored comprehensive `tests/sample_requirements/requirements.md` (and root `requirements.md`) establishing a single source of truth for both Step 3 (Playwright UI planning & execution) and Step 9 (LLM & RAG quality gating).
+  - Contains full functional epics for SauceDemo e-commerce (Authentication, Catalog, Cart, Checkout, Order Calculations) plus non-functional performance, accessibility (WCAG 2.1 AA), and security governance specs.
+  - Aligned default requirement file references across `main.py`, `synthesizer_local.py`, `azure-pipelines.yml`, `Workflow.md`, and `.agents/skills/rag-quality-gating/SKILL.md`.
+  - Added unit test `test_planner_agent_unified_requirements_md` in `tests/test_planner.py` and validated full Pytest RAG pipeline execution (3/3 passed).
+
+
+
+---
+
+## [1.4.0] - 2026-10-28
+
+### Added
+- **LangGraph Architectural Feasibility Study & Implementation Design**:
+  - Conducted technical and architectural feasibility study evaluating LangGraph for stateful multi-agent orchestration.
+  - Formulated `TestExecutionState` schema and state machine specifications with cyclical error recovery and retry budgets.
+  - Designed discrete node contracts for Planning, DOM Observation, Action Generation, Playwright Execution, Self-Healing, and Azure DevOps Work Item creation.
+  - Specified checkpointer integration (`MemorySaver`/`SqliteSaver`) for time-travel debugging and test resumption.
+  - Designed Human-in-the-Loop (HITL) interrupt patterns for low-confidence healing (<0.60) and high-risk actions.
+  - Established Multi-Agent Subgraph architecture for Security Governance (Tester -> Developer -> Reviewer cyclic remediation).
+  - Documented complete step-by-step implementation blueprint in `PLAN.md` (Sections 11 & 12) and engineering journal in `dev_Jornal.md`.
+- **Execution Reports & Quality Gate Artifacts Refresh**:
+  - Generated updated live E2E execution report in `output/artifacts/reports/execution_report.html` and `.json` (6/6 steps passed, 100% success rate, 6.1s duration, Web Vitals & Accessibility score 100/100).
+  - Generated complete test suite HTML dashboard in `output/artifacts/reports/unit_test_report.html` and JUnit XML `full-suite-results.xml` (38/38 tests passing across 12 modules in 30.64s).
+  - Validated RAG pipeline quality gates in `output/artifacts/reports/rag_eval_report.json` across 7 golden test cases (Faithfulness: 0.957, Relevancy: 0.899, Precision: 1.000, Recall: 0.934).
+  - Generated repository security testing & governance report in `output/artifacts/reports/security_test_report.html` and `.json` (14 findings remediated, final sign-off verdict: `APPROVED_SECURE`, residual risk score: 0.0/100).
+
+---
+
+## [1.3.0] - 2026-10-26
+
+### Added
+- **Google NotebookLM Synchronization and Knowledge Base Bundler** in `core/notebooklm_sync.py`:
+  - `SourceBundler`: Compiles, formats, and stages 11 structured, high-density Markdown knowledge sources in `output/notebooklm_sources/` covering project overview, architecture specifications, execution workflows, developer guides, engineering logs, Azure DevOps contracts, coding standards, and the complete codebase (all 11 agents, core engines, schemas, configs, and test suites).
+  - `NotebookLMSync`: Orchestrates NotebookLM session verification, notebook creation (`playwrightAzuredevops`), and batch source ingestion with timeout protection, rate-limit pauses, and structured progress reporting.
+  - CLI capabilities via `python -m core.notebooklm_sync [--bundle-only] [--push] [--status] [--login]`.
+- **Knowledge Sources Generated (`output/notebooklm_sources/`)**:
+  - `01_README.md`: Overview, architecture diagrams, and quickstart guide (9.2 KB).
+  - `02_Architecture_and_Workflow.md`: Multi-agent workflow and job step breakdown (23.8 KB).
+  - `03_Framework_Requirements_Spec.md`: Complete autonomous framework specifications (13.3 KB).
+  - `04_Complete_User_Guide.md`: 12-section comprehensive developer & operator manual (26.3 KB).
+  - `05_Engineering_Journal_and_Notes.md`: Unified engineering journal, plans, and changelog (30.9 KB).
+  - `06_Azure_DevOps_and_CI_CD_Specs.md`: Azure DevOps user story/test case rules and pipeline YAML (22.2 KB).
+  - `07_Coding_Standards_and_Agent_Governance.md`: Agent protocol instructions, PEP 8 rules, and RAG evaluation specs (12.8 KB).
+  - `08_Complete_Project_Codebase_Agents.md`: Complete source code for all 11 autonomous agents (196.6 KB).
+  - `09_Complete_Project_Codebase_Core_and_Engine.md`: Complete source code for core engines, reporters, and browser managers (155.8 KB).
+  - `10_Complete_Project_Codebase_Schemas_and_Configs.md`: Complete source code for Pydantic v2 schemas and project configurations (43.0 KB).
+  - `11_Complete_Project_Tests_and_Evaluation.md`: Complete source code for test suites and golden datasets (48.3 KB).
+- **Test Suite**:
+  - `tests/test_notebooklm_sync.py`: Unit and fidelity tests for source bundling, content completeness, and sync client contracts (3/3 passing).
+  - Project test suite expanded from 35 to 38 tests (100% pass rate).
+- **Documentation**:
+  - Section 12 added to `userguide.md` covering NotebookLM architecture, source bundles, and CLI commands.
+  - Documented web access endpoints, local staged source path, and notebook sharing procedures.
+
+---
+
+## [1.2.0] - 2026-10-25
+
+### Added
+- **Security Tester Agent (`SecurityTesterAgent`)** in `agents/security_tester_agent.py`:
+  - Static Application Security Testing (SAST) for project code, configs, and environment files.
+  - Scanners for hardcoded secrets/API keys (CWE-798), command injection via `shell=True` (CWE-78), dynamic `eval()`/`exec()` RCE (CWE-95), SQL injection string formats (CWE-89), insecure deserialization (CWE-502), and weak cryptography (CWE-328).
+  - Dynamic Application Security Testing (DAST) for HTTP response headers (CSP, HSTS, X-Frame-Options), permissive CORS with credentials (CWE-942), and DOM XSS sinks (`innerHTML`, `document.write`).
+  - Structured output models in `schema/security_testing.py` (`SecurityPenTestReport`, `VulnerabilityItem`).
+- **Security Developer Agent (`SecurityDeveloperAgent`)** in `agents/security_developer_agent.py`:
+  - Automated, context-aware remediation patch generator.
+  - Safe replacement of secrets with `os.getenv()`, `shell=True` with `shell=False`, `eval()` with `ast.literal_eval()`, SQL parameterization, and YAML SafeLoader.
+  - Automated Python AST syntax verification (`ast.parse()`) prior to disk writes.
+  - Automated `.bak` file backup mechanism for rollback safety.
+  - Structured output models (`SecurityRemediationReport`, `RemediationAction`).
+- **Security Reviewer Agent (`SecurityReviewerAgent`)** in `agents/security_reviewer_agent.py`:
+  - Dual-stage governance auditor: reviews pen testing coverage and audits developer fix efficacy.
+  - AST integrity checks and functional regression risk evaluation.
+  - Residual risk score calculation formula ($0.0 \le \text{Risk} \le 100.0$).
+  - Authoritative sign-off verdicts: `APPROVED_SECURE`, `CONDITIONALLY_APPROVED`, and `REJECTED_CHANGES_REQUIRED`.
+  - Structured output models (`SecurityReviewAuditReport`, `ReviewItemAssessment`).
+- **Dynamic Security Reporter (`SecurityReporter`)** in `core/security_reporter.py`:
+  - Renders self-contained, responsive dark-mode HTML dashboard saved to `output/artifacts/reports/security_test_report.html`.
+  - Generates machine-readable JSON artifact saved to `output/artifacts/reports/security_test_report.json`.
+  - CLI execution via `python -m core.security_reporter --target <dir_or_url> [--apply-fixes]`.
+- **Antigravity Interactive Subagents**:
+  - Registered `security-tester`, `security-developer`, and `security-reviewer` subagents for autonomous collaborative workflows.
+- **Test Suites**:
+  - `tests/test_security_agents.py` (6 test cases covering SAST, DAST, automated remediation, reviewer governance, and mock fallback).
+  - `tests/test_security_reporter.py` (2 test cases covering dynamic report generation and file persistence).
+  - Total test suite count increased from 27 to 35 tests (100% pass rate).
+- **Documentation**:
+  - Section 11 added to `userguide.md` covering agent roles, schemas, code examples, CLI parameters, and subagents.
+  - `dev_Jornal.md` created to track ongoing engineering notes and architectural deliberations.
+  - `Change.log` created for versioned release history tracking.
+
+### Fixed
+- Fixed Windows cross-drive path handling (`ValueError: path is on mount 'C:', start on mount 'E:'`) when scanning temporary files.
+- Fixed substring collision in assertion tests where `ast.literal_eval` contains `eval`.
+- Fixed false-positive comment matching during regex inspection of code lines.
+- Fixed Windows CP1252 console encoding exception (`UnicodeEncodeError`) during CLI reporter execution.
+
+---
+
+## [1.1.0] - 2026-10-25
+
+### Added
+- **LLM & RAG Evaluation Engine** in `core/rag_evaluator.py`:
+  - Faithfulness, Answer Relevancy, Contextual Precision, and Contextual Recall metrics.
+  - Dual-provider judge interface supporting local Ollama (`Llama-3.1-8B`, `Qwen-2.5`) and OpenAI-compatible endpoints.
+  - Defense tests against prompt injection and out-of-scope refusal queries.
+- **Synthetic Golden Dataset Generator** in `synthesizer_local.py`:
+  - Dual-model generator architecture (draft generator + critic filter).
+  - Semantic chunking across `.md`, `.txt`, and `.pdf` files.
+- **Golden Dataset**:
+  - `test_rag_data.json` containing verified Q&A pairs.
+- **CI/CD Quality Gates**:
+  - `tests/test_rag_pipeline.py` with programmatic threshold assertions.
+  - GitHub Actions workflow `.github/workflows/rag_eval.yml`.
+- **Documentation**:
+  - Section 7 added to `userguide.md`.
+
+---
+
+## [1.0.0] - 2026-10-20
+
+### Added
+- **Autonomous Playwright Test Automation Core**:
+  - `engine/runner.py`: Orchestrates autonomous test generation and execution.
+  - `agents/planner_agent.py`: Decomposes natural language requirements into atomic test steps.
+  - `agents/generator_agent.py`: Maps steps to resilient Playwright actions.
+  - `agents/healer_agent.py`: Intercepts failures and auto-repairs broken locators.
+  - `agents/explorer_agent.py`: Zero-requirement autonomous website exploration.
+  - `agents/standards_agent.py`: Enforces PEP 8 and Python coding standards.
+- **Azure DevOps Closed-Loop Integration**:
+  - `agents/azure_user_story_agent.py`: Synthesizes User Stories in Azure Boards.
+  - `agents/test_case_agent.py`: Generates linked Test Cases with XML action steps.
+  - `agents/azure_result_sync_agent.py`: Syncs test results and publishes JUnit XML.
+  - Automated bug filing on unrecoverable step failure (`--auto-bug`).
+- **Telemetry & Quality Diagnostics**:
+  - Multimodal Set-of-Mark (SoM) visual locator grounding.
+  - Network interceptor and console error tracker.
+  - WCAG accessibility checker and Core Web Vitals auditor.
+  - Standalone Pytest exporter (`--export-pytest`).
